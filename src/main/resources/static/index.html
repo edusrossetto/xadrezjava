@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Xadrez Web</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body class="booting">
+  <script>
+    (function () {
+      try {
+        if (localStorage.getItem('xadrezHighContrast') === 'true') {
+          document.body.classList.add('high-contrast');
+        }
+      } catch (_) {}
+    })();
+  </script>
+  <button
+    id="highContrastToggle"
+    type="button"
+    class="high-contrast-toggle"
+    aria-pressed="false"
+    aria-label="Ativar alto contraste"
+    title="Alternar alto contraste"
+  >
+    Alto contraste
+  </button>
+  <div class="app-shell">
+    <header class="topbar">
+      <div>
+        <p class="eyebrow">PROJETO E DESENVOLVIMENTO DE SISTEMAS I</p>
+        <h1>Xadrez Web</h1>
+      </div>
+      <nav class="nav-actions">
+        <button class="nav-btn" data-view="home">Início</button>
+        <button class="nav-btn protected" data-view="lobby">Jogar</button>
+        <button class="nav-btn protected" data-view="profile">Perfil</button>
+        <button class="nav-btn protected users-admin-only" data-view="users">Usuários</button>
+        <button id="logoutBtn" class="outline hidden">Sair</button>
+      </nav>
+    </header>
+
+    <main>
+      <section id="alert" class="alert hidden"></section>
+
+      <section id="homeView" class="view">
+        <div class="hero grid-2">
+          <div class="hero-card">
+            <p class="eyebrow">Jogue online</p>
+            <h2>Jogue xadrez online. Encontre um adversário e comece a partida.</h2>
+            <p>Front-end responsivo integrado aos artefatos de API do backend Spring Boot.</p>
+            <div class="hero-actions">
+              <button data-view="login" class="primary guest-only">Fazer login</button>
+              <button data-view="register" class="secondary guest-only">Realizar cadastro</button>
+              <button id="simulateMatchBtn" class="primary">Simular partida</button>
+            </div>
+          </div>
+
+          <div class="status-card" id="sessionCard">
+            <h3>Status do usuário</h3>
+            <p id="sessionText">Nenhum usuário logado.</p>
+          </div>
+        </div>
+      </section>
+
+      <section id="loginView" class="view">
+        <div class="panel narrow">
+          <h2>Fazer Login</h2>
+          <form id="loginForm" class="form">
+            <label>Nome de usuário<input type="text" id="loginUsername" minlength="3" required /></label>
+            <label>Senha<input type="password" id="loginPassword" minlength="3" required /></label>
+            <button class="primary" type="submit">Entrar</button>
+          </form>
+        </div>
+      </section>
+
+      <section id="registerView" class="view">
+        <div class="panel narrow">
+          <h2>Realizar Cadastro</h2>
+          <form id="registerForm" class="form">
+            <label>Nome de usuário<input type="text" id="registerUsername" minlength="3" required /></label>
+            <label>Senha<input type="password" id="registerPassword" minlength="3" required /></label>
+            <button class="primary" type="submit">Cadastrar</button>
+          </form>
+        </div>
+      </section>
+
+      <section id="profileView" class="view">
+        <div class="grid-2">
+          <div class="panel">
+            <h2>Perfil do Usuário</h2>
+            <div class="profile-box">
+              <div class="avatar" id="profileAvatar">♟</div>
+              <div>
+                <h3 id="profileName">-</h3>
+                <p><strong>Elo:</strong> <span id="profileElo">-</span></p>
+              </div>
+            </div>
+            <form id="updateForm" class="form compact">
+              <label>Nome de usuário<input type="text" id="updateUsername" minlength="3" required /></label>
+              <label>Senha<input type="password" id="updatePassword" minlength="3" required /></label>
+              <button class="secondary" type="submit">Atualizar perfil</button>
+            </form>
+            <button id="deleteAccountBtn" class="danger">Excluir usuário</button>
+          </div>
+
+          <div class="panel">
+            <h2>Histórico de Partidas</h2>
+            <div id="matchHistory" class="list empty">Nenhuma partida encontrada.</div>
+          </div>
+        </div>
+      </section>
+
+      <section id="usersView" class="view">
+        <div class="panel">
+          <h2>Usuários ativos</h2>
+          <p class="muted">Lista de usuários com sessão ativa no momento.</p>
+          <div id="usersList" class="table-wrap"></div>
+        </div>
+      </section>
+
+      <section id="lobbyView" class="view">
+        <div class="panel center">
+          <h2>Procurar Partida</h2>
+          <p>Ao procurar uma partida, o sistema tenta parear você com outro usuário.</p>
+          <div class="lobby-actions">
+            <button id="findMatchBtn" class="primary">Procurar Partida</button>
+            <button id="simulateMatchBtnLobby" class="primary">Simular partida</button>
+            <button id="cancelSearchBtn" class="outline">Cancelar busca</button>
+          </div>
+          <p id="matchmakingStatus" class="status-text">Aguardando ação.</p>
+          <div class="manual-match">
+            <h3>Criar partida manual</h3>
+            <p class="muted">Use para apresentação, caso não haja dois usuários buscando partida ao mesmo tempo.</p>
+            <div class="inline-form">
+              <input type="number" id="whitePlayerId" placeholder="ID brancas" />
+              <input type="number" id="blackPlayerId" placeholder="ID pretas" />
+              <button id="createManualMatchBtn" class="secondary">Criar</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="gameView" class="view">
+        <div class="game-layout">
+          <aside class="panel game-info">
+            <h2>Partida</h2>
+            <p><strong>ID:</strong> <span id="gameMatchId">-</span></p>
+            <p id="playerColorRow" class="hidden"><strong>Suas peças:</strong> <span id="playerColor">-</span></p>
+            <p><strong>Turno:</strong> <span id="currentPlayer">-</span></p>
+            <p><strong>Xeque:</strong> <span id="checkStatus">Não</span></p>
+            <button id="refreshBoardBtn" class="secondary hidden">Reiniciar tabuleiro (análise)</button>
+            <button data-view="lobby" class="outline">Voltar ao lobby</button>
+          </aside>
+
+          <div class="board-area">
+            <div class="board-frame">
+              <div class="board-labels file-labels" aria-hidden="true">
+                <span>a</span><span>b</span><span>c</span><span>d</span><span>e</span><span>f</span><span>g</span><span>h</span>
+              </div>
+              <div class="rank-labels" aria-hidden="true">
+                <span>8</span><span>7</span><span>6</span><span>5</span><span>4</span><span>3</span><span>2</span><span>1</span>
+              </div>
+              <div class="board-wrapper">
+              <div id="chessBoard" class="chess-board"></div>
+              <div id="checkmateOverlay" class="checkmate-overlay hidden">
+                <p id="checkmateWinnerText" class="checkmate-text">Brancas vencem!</p>
+              </div>
+              <div id="promotionModal" class="promotion-modal hidden">
+                <div class="promotion-menu" role="dialog" aria-modal="true" aria-label="Escolha a peça para promoção">
+                  <p class="promotion-title">Escolha a promoção</p>
+                  <div class="promotion-options">
+                    <button class="promotion-btn" data-promotion-piece="Q" type="button" aria-label="Promover para rainha">Q</button>
+                    <button class="promotion-btn" data-promotion-piece="R" type="button" aria-label="Promover para torre">R</button>
+                    <button class="promotion-btn" data-promotion-piece="B" type="button" aria-label="Promover para bispo">B</button>
+                    <button class="promotion-btn" data-promotion-piece="N" type="button" aria-label="Promover para cavalo">N</button>
+                  </div>
+                </div>
+              </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
