@@ -247,7 +247,7 @@ table {
   width: 100%;
   border-collapse: collapse;
   margin-top: 16px;
-  min-width: 640px;
+  min-width: 720px;
 }
 
 th, td {
@@ -258,6 +258,32 @@ th, td {
 
 th {
   color: var(--primary);
+}
+
+.table-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 200px;
+}
+
+.table-actions button {
+  flex-shrink: 0;
+  white-space: nowrap;
+  margin-top: 0;
+}
+
+.table-actions .danger {
+  border-radius: 12px;
+}
+
+.admin-actions {
+  margin: 16px 0;
+}
+
+.admin-actions .danger {
+  margin-top: 0;
 }
 
 .manual-match {
@@ -297,6 +323,10 @@ th {
 
 .game-info button {
   width: 100%;
+  margin-top: 10px;
+}
+
+.game-info .danger {
   margin-top: 10px;
 }
 

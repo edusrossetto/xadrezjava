@@ -48,8 +48,10 @@ public class UserController {
     }
 
     @DeleteMapping("/{id}")
-    public ResponseEntity<Void> delete(@PathVariable Long id) {
-        service.delete(id);
+    public ResponseEntity<Void> delete(
+            @PathVariable Long id,
+            @RequestParam Long userId) {
+        service.delete(id, userId);
         return ResponseEntity.noContent().build();
     }
 

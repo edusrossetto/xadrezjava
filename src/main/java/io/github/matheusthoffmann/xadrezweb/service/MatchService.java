@@ -9,6 +9,7 @@ import io.github.matheusthoffmann.xadrezweb.domain.match.MatchStatus;
 import io.github.matheusthoffmann.xadrezweb.domain.user.User;
 import io.github.matheusthoffmann.xadrezweb.dto.board.BoardResponse;
 import io.github.matheusthoffmann.xadrezweb.dto.board.PossibleMovesResponse;
+import io.github.matheusthoffmann.xadrezweb.dto.match.AdminEndMatchesResponse;
 import io.github.matheusthoffmann.xadrezweb.dto.match.MatchResponse;
 import io.github.matheusthoffmann.xadrezweb.dto.match.MoveRequest;
 import io.github.matheusthoffmann.xadrezweb.exception.BusinessException;
@@ -16,21 +17,29 @@ import io.github.matheusthoffmann.xadrezweb.exception.ResourceNotFoundException;
 import io.github.matheusthoffmann.xadrezweb.repository.MatchRepository;
 import io.github.matheusthoffmann.xadrezweb.repository.UserRepository;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 
 @Service
+@Transactional
 public class MatchService {
+
+    private static final String ADMIN_USERNAME = "demo";
 
     private final MatchRepository matchRepository;
     private final UserRepository userRepository;
     private final GameManager gameManager;
+    private final MatchmakingService matchmakingService;
 
     public MatchService(MatchRepository matchRepository,
-                        UserRepository userRepository, GameManager gameManager) {
+                        UserRepository userRepository,
+                        GameManager gameManager,
+                        MatchmakingService matchmakingService) {
         this.matchRepository = matchRepository;
         this.userRepository = userRepository;
         this.gameManager = gameManager;
+        this.matchmakingService = matchmakingService;
     }
 
     public MatchResponse create(Long playerWhiteId, Long playerBlackId) {
@@ -51,26 +60,37 @@ public class MatchService {
     }
 
     public MatchResponse createSimulationMatch() {
-        long now = System.currentTimeMillis();
-
-        User white = new User("sim-white-" + now, "sim");
-        User black = new User("sim-black-" + now, "sim");
-
-        userRepository.save(white);
-        userRepository.save(black);
-
-        Match match = new Match(white, black);
+        Match match = Match.createPlayground();
         matchRepository.save(match);
         gameManager.createGame(match.getId());
-
         return toResponse(match);
     }
 
-    public MatchResponse findById(Long id) {
+    public MatchResponse findById(Long id, Long userId) {
         Match match = matchRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Match not found"));
 
+        requireMatchParticipant(match, userId);
         return toResponse(match);
+    }
+
+    public AdminEndMatchesResponse endAllActiveMatches(Long requesterUserId) {
+        User requester = userRepository.findById(requesterUserId)
+                .orElseThrow(() -> new ResourceNotFoundException("User not found"));
+
+        if (!ADMIN_USERNAME.equals(requester.getUsername())) {
+            throw new BusinessException("Forbidden");
+        }
+
+        List<Match> activeMatches = matchRepository.findByStatus(MatchStatus.IN_PROGRESS);
+        for (Match match : activeMatches) {
+            match.closeWithoutWinner();
+            matchRepository.save(match);
+            gameManager.removeGame(match.getId());
+        }
+
+        matchmakingService.clearAllPending();
+        return new AdminEndMatchesResponse(activeMatches.size());
     }
 
     public MatchResponse findActiveMatchForUser(Long userId) {
@@ -92,8 +112,8 @@ public class MatchService {
     private MatchResponse toResponse(Match match) {
         return new MatchResponse(
                 match.getId(),
-                match.getPlayerWhite().getId(),
-                match.getPlayerBlack().getId(),
+                match.getPlayerWhite() != null ? match.getPlayerWhite().getId() : null,
+                match.getPlayerBlack() != null ? match.getPlayerBlack().getId() : null,
                 match.getStatus().name(),
                 match.getWinner() != null ? match.getWinner().getId() : null
         );
@@ -110,6 +130,7 @@ public class MatchService {
 
         ChessMatch game = getOrCreateGame(matchId, match.getStatus());
 
+        requireMatchParticipant(match, request.userId());
         if (!isSimulationMatch(match)) {
             validatePlayerTurn(match, game, request.userId());
         }
@@ -120,41 +141,79 @@ public class MatchService {
         game.performChessMove(source, target, request.promotionType());
 
         if (game.isCheckMate()) {
+            if (isSimulationMatch(match)) {
+                match.closeWithoutWinner();
+                matchRepository.save(match);
+                gameManager.removeGame(matchId);
+            } else {
+                User winner = game.getCurrentPlayer() == Color.WHITE
+                        ? match.getPlayerBlack()
+                        : match.getPlayerWhite();
 
-            User winner = game.getCurrentPlayer() == Color.WHITE
-                    ? match.getPlayerBlack()
-                    : match.getPlayerWhite();
+                User loser = winner.getId().equals(match.getPlayerWhite().getId())
+                        ? match.getPlayerBlack()
+                        : match.getPlayerWhite();
 
-            User loser = (winner == match.getPlayerWhite())
-                    ? match.getPlayerBlack()
-                    : match.getPlayerWhite();
-
-            int winnerNewElo = calculateElo(
-                    winner.getElo(),
-                    loser.getElo(),
-                    1.0
-            );
-
-            int loserNewElo = calculateElo(
-                    loser.getElo(),
-                    winner.getElo(),
-                    0.0
-            );
-
-            winner.setElo(winnerNewElo);
-            loser.setElo(loserNewElo);
-
-            userRepository.save(winner);
-            userRepository.save(loser);
-
-            match.finish(winner);
-            matchRepository.save(match);
+                finalizeMatchWithWinner(match, winner, loser);
+            }
         }
     }
 
-    public void resetMatch(Long matchId) {
+    public MatchResponse surrender(Long matchId, Long userId) {
         Match match = matchRepository.findById(matchId)
                 .orElseThrow(() -> new ResourceNotFoundException("Match not found"));
+
+        if (match.getStatus() == MatchStatus.FINISHED) {
+            throw new BusinessException("Match already finished");
+        }
+
+        if (isSimulationMatch(match)) {
+            throw new BusinessException("Cannot surrender simulation match");
+        }
+
+        requireMatchParticipant(match, userId);
+
+        Long whiteId = match.getPlayerWhite().getId();
+        Long blackId = match.getPlayerBlack().getId();
+        Long winnerId = whiteId.equals(userId) ? blackId : whiteId;
+        Long loserId = whiteId.equals(userId) ? whiteId : blackId;
+
+        User winner = userRepository.findById(winnerId)
+                .orElseThrow(() -> new ResourceNotFoundException("User not found"));
+        User loser = userRepository.findById(loserId)
+                .orElseThrow(() -> new ResourceNotFoundException("User not found"));
+
+        finalizeMatchWithWinner(match, winner, loser);
+        gameManager.removeGame(matchId);
+
+        return new MatchResponse(
+                match.getId(),
+                whiteId,
+                blackId,
+                MatchStatus.FINISHED.name(),
+                winnerId
+        );
+    }
+
+    private void finalizeMatchWithWinner(Match match, User winner, User loser) {
+        int winnerNewElo = calculateElo(safeElo(winner.getElo()), safeElo(loser.getElo()), 1.0);
+        int loserNewElo = calculateElo(safeElo(loser.getElo()), safeElo(winner.getElo()), 0.0);
+
+        winner.setElo(winnerNewElo);
+        loser.setElo(loserNewElo);
+
+        userRepository.save(winner);
+        userRepository.save(loser);
+
+        match.finish(winner);
+        matchRepository.save(match);
+    }
+
+    public void resetMatch(Long matchId, Long userId) {
+        Match match = matchRepository.findById(matchId)
+                .orElseThrow(() -> new ResourceNotFoundException("Match not found"));
+
+        requireMatchParticipant(match, userId);
 
         if (match.getStatus() == MatchStatus.FINISHED) {
             match.reopen();
@@ -164,9 +223,11 @@ public class MatchService {
         gameManager.resetGame(matchId);
     }
 
-    public BoardResponse getBoard(Long matchId) {
+    public BoardResponse getBoard(Long matchId, Long userId) {
         Match match = matchRepository.findById(matchId)
                 .orElseThrow(() -> new ResourceNotFoundException("Match not found"));
+
+        requireMatchParticipant(match, userId);
         ChessMatch game = getOrCreateGame(matchId, match.getStatus());
 
         ChessPiece[][] pieces = game.getPieces();
@@ -196,9 +257,7 @@ public class MatchService {
         Match match = matchRepository.findById(matchId)
                 .orElseThrow(() -> new ResourceNotFoundException("Match not found"));
         ChessMatch game = getOrCreateGame(matchId, match.getStatus());
-        if (!isSimulationMatch(match)) {
-            validateMatchParticipant(match, userId);
-        }
+        requireMatchParticipant(match, userId);
 
         ChessPosition sourcePosition = ChessPosition.fromString(source);
         boolean[][] moves = game.possibleMoves(sourcePosition);
@@ -215,6 +274,10 @@ public class MatchService {
         }
 
         return new PossibleMovesResponse(source, targets);
+    }
+
+    private int safeElo(Integer elo) {
+        return elo != null ? elo : 1000;
     }
 
     private int calculateElo(int rating, int opponentRating, double score) {
@@ -240,31 +303,24 @@ public class MatchService {
     }
 
     private boolean isSimulationMatch(Match match) {
-        String whiteUsername = match.getPlayerWhite().getUsername();
-        String blackUsername = match.getPlayerBlack().getUsername();
-        return whiteUsername != null
-                && whiteUsername.startsWith("sim-white-")
-                && blackUsername != null
-                && blackUsername.startsWith("sim-black-");
+        return match.isSimulation();
     }
 
     private void validatePlayerTurn(Match match, ChessMatch game, Long userId) {
-        if (userId == null) {
-            return;
-        }
-
-        boolean isWhitePlayer = validateMatchParticipant(match, userId);
-        boolean isBlackPlayer = match.getPlayerBlack().getId().equals(userId);
-
+        boolean isWhitePlayer = match.getPlayerWhite().getId().equals(userId);
         Color expectedColor = isWhitePlayer ? Color.WHITE : Color.BLACK;
         if (game.getCurrentPlayer() != expectedColor) {
             throw new BusinessException("Not your turn");
         }
     }
 
-    private boolean validateMatchParticipant(Match match, Long userId) {
+    private void requireMatchParticipant(Match match, Long userId) {
+        if (isSimulationMatch(match)) {
+            return;
+        }
+
         if (userId == null) {
-            return false;
+            throw new BusinessException("You are not part of this match");
         }
 
         boolean isWhitePlayer = match.getPlayerWhite().getId().equals(userId);
@@ -272,7 +328,6 @@ public class MatchService {
         if (!isWhitePlayer && !isBlackPlayer) {
             throw new BusinessException("You are not part of this match");
         }
-        return isWhitePlayer;
     }
 
     private String serializePiece(ChessPiece piece) {

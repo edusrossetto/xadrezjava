@@ -10,6 +10,7 @@ import io.github.matheusthoffmann.xadrezweb.exception.ResourceNotFoundException;
 import io.github.matheusthoffmann.xadrezweb.repository.MatchRepository;
 import io.github.matheusthoffmann.xadrezweb.repository.UserRepository;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 
@@ -19,13 +20,19 @@ public class UserService {
     private final UserRepository repository;
     private final MatchRepository matchRepository;
     private final UserPresenceService presenceService;
+    private final MatchmakingService matchmakingService;
+    private final GameManager gameManager;
 
     public UserService(UserRepository repository,
                        MatchRepository matchRepository,
-                       UserPresenceService presenceService) {
+                       UserPresenceService presenceService,
+                       MatchmakingService matchmakingService,
+                       GameManager gameManager) {
         this.repository = repository;
         this.matchRepository = matchRepository;
         this.presenceService = presenceService;
+        this.matchmakingService = matchmakingService;
+        this.gameManager = gameManager;
     }
 
     public UserResponse create(UserRequest request) {
@@ -65,6 +72,7 @@ public class UserService {
 
         return repository.findAll()
                 .stream()
+                .filter(user -> !"demo".equals(user.getUsername()))
                 .filter(user -> presenceService.isActive(user.getId()))
                 .map(this::toResponse)
                 .toList();
@@ -87,9 +95,43 @@ public class UserService {
         return toResponse(user);
     }
 
-    public void delete(Long id) {
+    @Transactional
+    public void delete(Long id, Long requesterUserId) {
+        User target = repository.findById(id)
+                .orElseThrow(() -> new ResourceNotFoundException("User not found"));
+
+        if ("demo".equals(target.getUsername())) {
+            throw new BusinessException("Cannot delete admin account");
+        }
+
+        if (requesterUserId == null) {
+            throw new BusinessException("Forbidden");
+        }
+
+        User requester = repository.findById(requesterUserId)
+                .orElseThrow(() -> new ResourceNotFoundException("User not found"));
+
+        boolean isSelfDelete = requester.getId().equals(id);
+        boolean isAdmin = "demo".equals(requester.getUsername());
+
+        if (!isSelfDelete && !isAdmin) {
+            throw new BusinessException("Forbidden");
+        }
+
+        matchmakingService.cancel(id);
+        removeUserMatches(target);
         presenceService.markInactive(id);
         repository.deleteById(id);
+    }
+
+    private void removeUserMatches(User user) {
+        List<Match> matches = matchRepository.findByPlayerWhiteOrPlayerBlack(user, user);
+        for (Match match : matches) {
+            gameManager.removeGame(match.getId());
+        }
+        if (!matches.isEmpty()) {
+            matchRepository.deleteAll(matches);
+        }
     }
 
     private UserResponse toResponse(User user) {

@@ -12,8 +12,8 @@ public record MatchResponse(
     public static MatchResponse toMatchResponse (Match match) {
         return new MatchResponse(
                 match.getId(),
-                match.getPlayerWhite().getId(),
-                match.getPlayerBlack().getId(),
+                match.getPlayerWhite() != null ? match.getPlayerWhite().getId() : null,
+                match.getPlayerBlack() != null ? match.getPlayerBlack().getId() : null,
                 match.getStatus().name(),
                 match.getWinner() != null ? match.getWinner().getId() : null
         );

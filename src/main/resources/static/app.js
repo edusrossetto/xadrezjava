@@ -152,6 +152,10 @@ function normalizeAlertMessage(message) {
     'match not found': 'Partida não encontrada.',
     'user not found.': 'Usuário não encontrado.',
     'user not found': 'Usuário não encontrado.',
+    'match not found.': 'Partida não encontrada.',
+    'match not found': 'Partida não encontrada.',
+    'resource not found.': 'Recurso não encontrado na API. Reinicie o servidor se acabou de atualizar o projeto.',
+    'resource not found': 'Recurso não encontrado na API. Reinicie o servidor se acabou de atualizar o projeto.',
     'forbidden.': 'Ação não permitida.',
     'forbidden': 'Ação não permitida.',
     'unauthorized.': 'Não autorizado.',
@@ -190,7 +194,11 @@ function normalizeAlertMessage(message) {
     'match already finished': 'Esta partida já foi finalizada.',
     'match already finished.': 'Esta partida já foi finalizada.',
     'finished match state is unavailable': 'Estado da partida finalizada indisponível.',
-    'finished match state is unavailable.': 'Estado da partida finalizada indisponível.'
+    'finished match state is unavailable.': 'Estado da partida finalizada indisponível.',
+    'cannot delete admin account.': 'Não é possível excluir a conta de administrador.',
+    'cannot delete admin account': 'Não é possível excluir a conta de administrador.',
+    'cannot delete user while match history still exists.': 'Não foi possível excluir o usuário por causa do histórico de partidas.',
+    'cannot delete user while match history still exists': 'Não foi possível excluir o usuário por causa do histórico de partidas.'
   };
 
   if (exactTranslations[lowered]) {
@@ -273,6 +281,11 @@ function getMatchRequestUserId() {
   return currentUser?.id ?? null;
 }
 
+function buildMatchUserQuery() {
+  const userId = getMatchRequestUserId();
+  return userId ? `?userId=${userId}` : '';
+}
+
 function resolvePlayerColor(match) {
   if (!match || !currentUser?.id || simulationMode) return null;
 
@@ -340,10 +353,26 @@ function isUserInMatch(match) {
 
 async function fetchMatch(matchId) {
   try {
-    return await request(`/matches/${matchId}`);
+    return await request(`/matches/${matchId}${buildMatchUserQuery()}`);
   } catch (error) {
     console.warn('[match] failed to load match', matchId, error);
     return null;
+  }
+}
+
+async function ensureMatchAccess() {
+  if (!currentMatchId) return false;
+  if (simulationMode) return true;
+  if (!currentUser?.id) return false;
+
+  try {
+    const match = await fetchMatch(currentMatchId);
+    if (!match || match.status === 'FINISHED') return false;
+    activeMatch = match;
+    return isUserInMatch(match);
+  } catch (error) {
+    console.warn('[match] access denied', currentMatchId, error);
+    return false;
   }
 }
 
@@ -369,7 +398,10 @@ function canAccessUsersTab() {
 
 function resolveInitialView() {
   if (currentMatchId) {
-    return 'game';
+    if (simulationMode || (activeMatch && isUserInMatch(activeMatch))) {
+      return 'game';
+    }
+    clearMatchState();
   }
 
   const savedView = readSessionValue(VIEW_STORAGE_KEY);
@@ -393,10 +425,8 @@ function resolveInitialView() {
 }
 
 async function restoreActiveMatch() {
-  if (!currentUser) {
-    if (!simulationMode) {
-      clearMatchState();
-    }
+  if (!currentUser && !simulationMode) {
+    clearMatchState();
     return;
   }
 
@@ -408,6 +438,10 @@ async function restoreActiveMatch() {
       return;
     }
     clearMatchState();
+  }
+
+  if (!currentUser) {
+    return;
   }
 
   const serverActiveMatch = await fetchActiveMatchForUser();
@@ -432,7 +466,7 @@ async function resumeMatchmaking() {
       setMatchmakingSearching(false);
       if (statusEl) statusEl.textContent = `Partida encontrada: #${result.matchId}`;
       const match = await fetchMatch(result.matchId);
-      if (match) {
+      if (match && isUserInMatch(match)) {
         persistMatchState(match.id, false);
         activeMatch = match;
       }
@@ -472,7 +506,7 @@ async function bootstrapApp() {
 
   const initialView = resolveInitialView();
   document.body.classList.remove('booting');
-  showView(initialView);
+  await showView(initialView);
 }
 
 async function markCurrentUserActive() {
@@ -523,10 +557,10 @@ function updateSessionUI() {
 
   document.getElementById('sessionText').textContent = isLogged
     ? `Logado como ${currentUser.username} | Elo ${currentUser.elo}`
-    : (simulationMode ? 'Modo simulação ativo (sem login).' : 'Nenhum usuário logado.');
+    : (simulationMode ? 'Modo playground ativo (sem login).' : 'Nenhum usuário logado.');
 }
 
-function showView(name) {
+async function showView(name) {
   console.log(`[view] requested: ${name}`, {
     isLogged: !!currentUser,
     simulationMode,
@@ -534,6 +568,15 @@ function showView(name) {
   });
 
   const gameAllowedWithoutLogin = name === 'game' && simulationMode && !!currentMatchId;
+
+  if (name === 'game' && currentMatchId && !gameAllowedWithoutLogin) {
+    const allowed = await ensureMatchAccess();
+    if (!allowed) {
+      showAlert('Você não participa desta partida.');
+      clearMatchState();
+      return showView(currentUser ? 'lobby' : 'home');
+    }
+  }
 
   if (['profile', 'users', 'lobby', 'game'].includes(name) && !currentUser && !gameAllowedWithoutLogin) {
     console.warn(`[view] blocked: ${name} -> redirect login`);
@@ -729,7 +772,7 @@ function formatWinnerText(color) {
   return 'Winner wins!';
 }
 
-function updateCheckmateOverlay(isCheckmate, currentPlayerText) {
+function updateCheckmateOverlay(isCheckmate, currentPlayerText, customMessage) {
   const overlay = document.getElementById('checkmateOverlay');
   const winnerTextEl = document.getElementById('checkmateWinnerText');
   if (!overlay || !winnerTextEl) return;
@@ -741,7 +784,7 @@ function updateCheckmateOverlay(isCheckmate, currentPlayerText) {
 
   const losingColor = normalizeTurnColor(currentPlayerText);
   const winnerColor = oppositeColor(losingColor);
-  winnerTextEl.textContent = formatWinnerText(winnerColor);
+  winnerTextEl.textContent = customMessage || formatWinnerText(winnerColor);
   overlay.classList.remove('hidden');
 }
 
@@ -1036,11 +1079,44 @@ async function resetBoard() {
   }
 }
 
+async function handleFinishedMatchFromServer(showMessage = true) {
+  if (!currentMatchId) return false;
+
+  try {
+    const match = await fetchMatch(currentMatchId);
+    if (match?.status !== 'FINISHED') return false;
+
+    activeMatch = match;
+    stopBoardPolling();
+
+    const winnerId = Number(match.winnerId);
+    const whiteId = Number(match.playerWhiteId);
+    const winnerColor = winnerId === whiteId ? 'white' : 'black';
+    const loserColor = oppositeColor(winnerColor);
+
+    updateCheckmateOverlay(true, loserColor, formatWinnerText(winnerColor));
+
+    if (currentUser?.id) {
+      try {
+        const refreshed = await request(`/users/${currentUser.id}`);
+        setUser(refreshed);
+      } catch (error) {
+        console.warn('[board] failed to refresh user rating', error);
+      }
+    }
+
+    return true;
+  } catch (error) {
+    console.warn('[board] failed to load finished match', error);
+    return false;
+  }
+}
+
 async function loadBoard(showMessage = true) {
   if (!currentMatchId) return;
 
   try {
-    const response = await request(`/matches/${currentMatchId}/board`);
+    const response = await request(`/matches/${currentMatchId}/board${buildMatchUserQuery()}`);
     const board = normalizeBoardPayload(response);
 
     setTextContentIfExists('gameMatchId', String(currentMatchId));
@@ -1055,7 +1131,7 @@ async function loadBoard(showMessage = true) {
     if (board.checkmate) {
       const match = await fetchMatch(currentMatchId);
       if (match?.status === 'FINISHED') {
-        clearMatchState();
+        activeMatch = match;
       }
 
       if (currentUser?.id) {
@@ -1079,9 +1155,26 @@ async function loadBoard(showMessage = true) {
       return;
     }
 
+    if (msg.includes('finished match state is unavailable')
+      || msg.includes('finalizada indisponível')) {
+      if (await handleFinishedMatchFromServer(showMessage)) {
+        return;
+      }
+    }
+
     if (msg.includes('already finished') || msg.includes('já finalizada')) {
+      if (await handleFinishedMatchFromServer(showMessage)) {
+        return;
+      }
       clearMatchState();
       if (showMessage) showAlert('Esta partida já foi finalizada.');
+      showView(currentUser ? 'lobby' : 'home');
+      return;
+    }
+
+    if (msg.includes('not part') || msg.includes('não participa')) {
+      clearMatchState();
+      if (showMessage) showAlert('Você não participa desta partida.');
       showView(currentUser ? 'lobby' : 'home');
       return;
     }
@@ -1148,8 +1241,11 @@ async function loadUsers() {
 
     const users = await request(`/users/active?userId=${currentUser.id}`);
     const target = document.getElementById('usersList');
+    const visibleUsers = (users || []).filter(
+      user => user.username !== USERS_TAB_USERNAME
+    );
 
-    if (!users || users.length === 0) {
+    if (visibleUsers.length === 0) {
       target.innerHTML = '<p class="muted">Nenhum usuário ativo no momento.</p>';
       return;
     }
@@ -1166,14 +1262,15 @@ async function loadUsers() {
           </tr>
         </thead>
         <tbody>
-          ${users.map(user => `
+          ${visibleUsers.map(user => `
             <tr>
               <td>${user.id}</td>
               <td>${user.username}</td>
               <td>${user.elo}</td>
               <td>Ativo</td>
-              <td>
-                <button class="secondary view-profile" data-id="${user.id}">Ver</button>
+              <td class="table-actions">
+                <button type="button" class="secondary view-profile" data-id="${user.id}">Ver</button>
+                <button type="button" class="danger delete-user" data-id="${user.id}" data-username="${user.username}">Excluir</button>
               </td>
             </tr>
           `).join('')}
@@ -1191,6 +1288,7 @@ async function loadUsers() {
         }
       });
     });
+
   } catch (error) {
     showAlert(error.message);
   }
@@ -1207,9 +1305,18 @@ async function openMatch(matchId, isSimulation = false) {
     return;
   }
 
-  if (!isSimulation && currentUser && !isUserInMatch(match)) {
-    showAlert('Você não participa desta partida.');
-    return;
+  if (!isSimulation) {
+    if (!currentUser) {
+      showAlert('Faça login para entrar na partida.');
+      showView('login');
+      return;
+    }
+    if (!isUserInMatch(match)) {
+      showAlert('Você não participa desta partida.');
+      clearMatchState();
+      showView('lobby');
+      return;
+    }
   }
 
   if (match.status === 'FINISHED') {
@@ -1286,7 +1393,7 @@ async function startSimulationMatch() {
     });
     console.log('[simulate] match created', match);
 
-    showAlert('Partida de simulação iniciada.');
+    showAlert('Playground iniciado. Nenhum usuário foi criado.');
     openMatch(match.id, true);
   } catch (error) {
     console.error('[simulate] failed to create simulation match', error);
@@ -1381,7 +1488,7 @@ document.getElementById('deleteAccountBtn').addEventListener('click', async () =
   if (!confirm('Tem certeza que deseja excluir seu usuário?')) return;
 
   try {
-    await request(`/users/${currentUser.id}`, {
+    await request(`/users/${currentUser.id}?userId=${currentUser.id}`, {
       method: 'DELETE'
     });
 
@@ -1472,8 +1579,67 @@ document.querySelectorAll('[data-promotion-piece]').forEach(btn => {
   });
 });
 
+const usersListEl = document.getElementById('usersList');
+if (usersListEl) {
+  usersListEl.addEventListener('click', async (event) => {
+    const btn = event.target.closest('.delete-user');
+    if (!btn) return;
+
+    if (!canAccessUsersTab() || !currentUser?.id) {
+      showAlert('Acesso restrito. Apenas o usuário demo pode usar esta ação.');
+      return;
+    }
+
+    const username = btn.dataset.username;
+    const userId = btn.dataset.id;
+
+    if (!confirm(`Excluir o usuário "${username}"? Esta ação não pode ser desfeita.`)) {
+      return;
+    }
+
+    try {
+      await request(`/users/${userId}?userId=${currentUser.id}`, {
+        method: 'DELETE'
+      });
+      showAlert(`Usuário "${username}" excluído.`);
+      loadUsers();
+    } catch (error) {
+      showAlert(error.message);
+    }
+  });
+}
+
+const endAllMatchesBtn = document.getElementById('endAllMatchesBtn');
+if (endAllMatchesBtn) {
+  endAllMatchesBtn.addEventListener('click', async () => {
+    if (!canAccessUsersTab() || !currentUser?.id) {
+      showAlert('Acesso restrito. Apenas o usuário demo pode usar esta ação.');
+      return;
+    }
+
+    if (!confirm('Encerrar todas as partidas em andamento? Os jogadores serão desconectados da partida.')) {
+      return;
+    }
+
+    try {
+      const result = await request(`/matches/admin/end-active?userId=${currentUser.id}`, {
+        method: 'POST'
+      });
+
+      const count = result?.endedCount ?? 0;
+      if (currentMatchId) {
+        clearMatchState();
+        stopBoardPolling();
+      }
+      showAlert(count === 1 ? '1 partida encerrada.' : `${count} partidas encerradas.`);
+    } catch (error) {
+      showAlert(error.message);
+    }
+  });
+}
+
 bootstrapApp().catch(error => {
   console.error('[app] bootstrap failed', error);
   document.body.classList.remove('booting');
-  showView('home');
+  void showView('home');
 });

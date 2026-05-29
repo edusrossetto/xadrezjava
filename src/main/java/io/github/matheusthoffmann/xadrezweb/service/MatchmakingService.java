@@ -89,6 +89,11 @@ public class MatchmakingService {
         readyMatchByUserId.remove(userId);
     }
 
+    public synchronized void clearAllPending() {
+        queue.clear();
+        readyMatchByUserId.clear();
+    }
+
     private boolean isUserQueued(Long userId) {
         return queue.stream().anyMatch(queuedUser -> queuedUser.getId().equals(userId));
     }

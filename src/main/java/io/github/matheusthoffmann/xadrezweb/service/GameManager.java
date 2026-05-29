@@ -26,4 +26,8 @@ public class GameManager {
         games.put(matchId, game);
         return game;
     }
+
+    public void removeGame(Long matchId) {
+        games.remove(matchId);
+    }
 }

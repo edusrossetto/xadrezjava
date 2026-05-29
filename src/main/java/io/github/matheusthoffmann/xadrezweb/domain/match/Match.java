@@ -13,10 +13,13 @@ public class Match {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @ManyToOne
+    @Column(nullable = false)
+    private boolean simulation = false;
+
+    @ManyToOne(optional = true)
     private User playerWhite;
 
-    @ManyToOne
+    @ManyToOne(optional = true)
     private User playerBlack;
 
     @Enumerated(EnumType.STRING)
@@ -37,7 +40,16 @@ public class Match {
         this.createdAt = LocalDateTime.now();
     }
 
+    public static Match createPlayground() {
+        Match match = new Match();
+        match.simulation = true;
+        match.status = MatchStatus.IN_PROGRESS;
+        match.createdAt = LocalDateTime.now();
+        return match;
+    }
+
     public Long getId() { return id; }
+    public boolean isSimulation() { return simulation; }
     public User getPlayerWhite() { return playerWhite; }
     public User getPlayerBlack() { return playerBlack; }
     public MatchStatus getStatus() { return status; }
@@ -46,6 +58,12 @@ public class Match {
     public void finish(User winner) {
         this.status = MatchStatus.FINISHED;
         this.winner = winner;
+        this.finishedAt = LocalDateTime.now();
+    }
+
+    public void closeWithoutWinner() {
+        this.status = MatchStatus.FINISHED;
+        this.winner = null;
         this.finishedAt = LocalDateTime.now();
     }
 

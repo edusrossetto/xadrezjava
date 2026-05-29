@@ -20,4 +20,6 @@ public interface MatchRepository extends JpaRepository<Match, Long> {
             ORDER BY m.id DESC
             """)
     List<Match> findByUserAndStatusOrderByIdDesc(@Param("user") User user, @Param("status") MatchStatus status);
+
+    List<Match> findByStatus(MatchStatus status);
 }

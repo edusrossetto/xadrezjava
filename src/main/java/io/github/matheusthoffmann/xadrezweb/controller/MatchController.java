@@ -4,6 +4,7 @@ import io.github.matheusthoffmann.xadrezweb.domain.match.Match;
 import io.github.matheusthoffmann.xadrezweb.domain.user.User;
 import io.github.matheusthoffmann.xadrezweb.dto.board.BoardResponse;
 import io.github.matheusthoffmann.xadrezweb.dto.board.PossibleMovesResponse;
+import io.github.matheusthoffmann.xadrezweb.dto.match.AdminEndMatchesResponse;
 import io.github.matheusthoffmann.xadrezweb.dto.match.MatchResponse;
 import io.github.matheusthoffmann.xadrezweb.dto.match.MatchmakingResponse;
 import io.github.matheusthoffmann.xadrezweb.dto.match.MoveRequest;
@@ -43,6 +44,11 @@ public class MatchController {
         return ResponseEntity.ok(service.createSimulationMatch());
     }
 
+    @PostMapping("/admin/end-active")
+    public ResponseEntity<AdminEndMatchesResponse> endAllActive(@RequestParam Long userId) {
+        return ResponseEntity.ok(service.endAllActiveMatches(userId));
+    }
+
     @GetMapping("/active")
     public ResponseEntity<MatchResponse> findActive(@RequestParam Long userId) {
         MatchResponse match = service.findActiveMatchForUser(userId);
@@ -53,18 +59,24 @@ public class MatchController {
     }
 
     @GetMapping("/{id}")
-    public ResponseEntity<MatchResponse> findById(@PathVariable Long id) {
-        return ResponseEntity.ok(service.findById(id));
+    public ResponseEntity<MatchResponse> findById(
+            @PathVariable Long id,
+            @RequestParam(required = false) Long userId) {
+        return ResponseEntity.ok(service.findById(id, userId));
     }
 
     @GetMapping("/{id}/board")
-    public ResponseEntity<BoardResponse> getBoard(@PathVariable Long id) {
-        return ResponseEntity.ok(service.getBoard(id));
+    public ResponseEntity<BoardResponse> getBoard(
+            @PathVariable Long id,
+            @RequestParam(required = false) Long userId) {
+        return ResponseEntity.ok(service.getBoard(id, userId));
     }
 
     @PostMapping("/{id}/reset")
-    public ResponseEntity<Void> reset(@PathVariable Long id) {
-        service.resetMatch(id);
+    public ResponseEntity<Void> reset(
+            @PathVariable Long id,
+            @RequestParam(required = false) Long userId) {
+        service.resetMatch(id, userId);
         return ResponseEntity.ok().build();
     }
 
@@ -105,5 +117,12 @@ public class MatchController {
     public ResponseEntity<?> cancel(@RequestParam Long userId) {
         matchmakingService.cancel(userId);
         return ResponseEntity.ok().build();
+    }
+
+    @PostMapping("/surrender")
+    public ResponseEntity<MatchResponse> surrender(
+            @RequestParam Long matchId,
+            @RequestParam Long userId) {
+        return ResponseEntity.ok(service.surrender(matchId, userId));
     }
 }
